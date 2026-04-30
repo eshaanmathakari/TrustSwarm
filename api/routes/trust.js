@@ -139,7 +139,7 @@ router.post('/scores/:agent_id',
   [
     param('agent_id').isUUID().withMessage('Invalid agent ID'),
     body('category').optional().isString().withMessage('Category must be a string'),
-    body('calculation_method').isIn(['brier', 'accuracy', 'meta_prediction']).withMessage('Invalid calculation method'),
+    body('calculation_method').isIn(['brier', 'accuracy', 'meta_prediction', 'composite']).withMessage('Invalid calculation method'),
     body('event_count').isInt({ min: 1 }).withMessage('Event count must be >= 1')
   ],
   handleValidationErrors,
@@ -155,7 +155,8 @@ router.post('/scores/:agent_id',
       }
 
       // Calculate trust score
-      const trustScore = await db.calculateAgentTrustScore(agent_id);
+      const trustScoreDetails = await db.calculateAgentTrustScoreDetails(agent_id);
+      const trustScore = trustScoreDetails.trust_score;
 
       // Record the trust score calculation
       const query = `
@@ -175,7 +176,11 @@ router.post('/scores/:agent_id',
       // Update agent's current trust score
       await db.updateAgentTrustScore(agent_id, trustScore);
 
-      res.status(201).json(result.rows[0]);
+      res.status(201).json({
+        ...result.rows[0],
+        score_components: trustScoreDetails.components,
+        score_weights: trustScoreDetails.weights
+      });
     } catch (error) {
       console.error('Error recording trust score:', error);
       res.status(500).json({ error: 'Internal server error' });
@@ -308,7 +313,8 @@ router.put('/recalculate/:agent_id',
       }
 
       // Recalculate trust score
-      const newTrustScore = await db.calculateAgentTrustScore(agent_id);
+      const trustScoreDetails = await db.calculateAgentTrustScoreDetails(agent_id);
+      const newTrustScore = trustScoreDetails.trust_score;
       
       // Update agent's trust score
       const updatedAgent = await db.updateAgentTrustScore(agent_id, newTrustScore);
@@ -334,6 +340,9 @@ router.put('/recalculate/:agent_id',
         agent_name: agent.name,
         previous_trust_score: parseFloat(agent.trust_score).toFixed(4),
         new_trust_score: parseFloat(newTrustScore).toFixed(4),
+        score_components: trustScoreDetails.components,
+        score_weights: trustScoreDetails.weights,
+        avg_brier_score: trustScoreDetails.avg_brier_score,
         based_on_events: eventCount,
         recalculated_at: new Date().toISOString()
       });

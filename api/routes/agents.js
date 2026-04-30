@@ -2,11 +2,9 @@
 const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const db = require('../../core/database/connection');
-const AgentDiscovery = require('../../core/coral-protocol/agent-discovery');
+const agentDiscovery = require('../../core/coral-protocol/agent-discovery');
 const auth = require('../middleware/auth');
 const router = express.Router();
-
-const agentDiscovery = new AgentDiscovery();
 
 // Validation middleware
 const handleValidationErrors = (req, res, next) => {

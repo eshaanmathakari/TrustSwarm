@@ -3,6 +3,7 @@
 
 -- Enable UUID extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- agents table: Core agent registry
 CREATE TABLE agents (
@@ -26,16 +27,45 @@ CREATE INDEX idx_agents_trust_score ON agents(trust_score DESC);
 CREATE INDEX idx_agents_status ON agents(status);
 CREATE INDEX idx_agents_coral_id ON agents(coral_agent_id);
 
+-- benchmark_runs table: One run of the same market scenario across multiple agents/providers
+CREATE TABLE benchmark_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source VARCHAR(50) NOT NULL DEFAULT 'manual', -- 'fixture', 'polymarket', 'kalshi', 'prophet_arena'
+    market_source_id VARCHAR(255),
+    market_slug VARCHAR(255),
+    event_title TEXT NOT NULL,
+    event_category VARCHAR(50) NOT NULL,
+    market_status VARCHAR(50) DEFAULT 'unknown', -- 'open', 'closed', 'resolved', 'settled'
+    market_metadata JSONB DEFAULT '{}'::jsonb,
+    started_at TIMESTAMP DEFAULT NOW(),
+    completed_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_benchmark_runs_source ON benchmark_runs(source);
+CREATE INDEX idx_benchmark_runs_market_source_id ON benchmark_runs(market_source_id);
+CREATE INDEX idx_benchmark_runs_status ON benchmark_runs(market_status);
+CREATE INDEX idx_benchmark_runs_started_at ON benchmark_runs(started_at DESC);
+
 -- predictions table: All agent predictions
 CREATE TABLE predictions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     agent_id UUID REFERENCES agents(id) ON DELETE CASCADE,
+    benchmark_run_id UUID REFERENCES benchmark_runs(id) ON DELETE SET NULL,
     event_id VARCHAR(255) NOT NULL, -- From Prophet Arena/Kalshi
     event_title TEXT NOT NULL,
     event_category VARCHAR(50) NOT NULL,
+    provider VARCHAR(100),
+    model_name VARCHAR(255),
     predicted_probability DECIMAL(5,4) NOT NULL, -- 0.0000 to 1.0000
     rationale TEXT,
+    raw_response JSONB DEFAULT '{}'::jsonb,
     confidence_score DECIMAL(3,2), -- 0.00 to 1.00
+    reasoning_quality_score DECIMAL(3,2),
+    evidence_quality_score DECIMAL(3,2),
+    timeliness_score DECIMAL(3,2),
+    market_difficulty_score DECIMAL(3,2),
+    abstention_quality_score DECIMAL(3,2),
     prediction_timestamp TIMESTAMP DEFAULT NOW(),
     resolution_timestamp TIMESTAMP,
     actual_outcome BOOLEAN,
@@ -46,8 +76,11 @@ CREATE TABLE predictions (
 
 -- Create indexes for predictions
 CREATE INDEX idx_predictions_agent_id ON predictions(agent_id);
+CREATE INDEX idx_predictions_benchmark_run_id ON predictions(benchmark_run_id);
 CREATE INDEX idx_predictions_event_id ON predictions(event_id);
 CREATE INDEX idx_predictions_category ON predictions(event_category);
+CREATE INDEX idx_predictions_provider ON predictions(provider);
+CREATE INDEX idx_predictions_model_name ON predictions(model_name);
 CREATE INDEX idx_predictions_timestamp ON predictions(prediction_timestamp DESC);
 CREATE INDEX idx_predictions_resolution ON predictions(resolution_timestamp);
 
@@ -111,6 +144,21 @@ ALTER TABLE predictions ADD CONSTRAINT chk_probability_range
 
 ALTER TABLE predictions ADD CONSTRAINT chk_confidence_range 
     CHECK (confidence_score >= 0.00 AND confidence_score <= 1.00);
+
+ALTER TABLE predictions ADD CONSTRAINT chk_reasoning_quality_range
+    CHECK (reasoning_quality_score >= 0.00 AND reasoning_quality_score <= 1.00);
+
+ALTER TABLE predictions ADD CONSTRAINT chk_evidence_quality_range
+    CHECK (evidence_quality_score >= 0.00 AND evidence_quality_score <= 1.00);
+
+ALTER TABLE predictions ADD CONSTRAINT chk_timeliness_range
+    CHECK (timeliness_score >= 0.00 AND timeliness_score <= 1.00);
+
+ALTER TABLE predictions ADD CONSTRAINT chk_market_difficulty_range
+    CHECK (market_difficulty_score >= 0.00 AND market_difficulty_score <= 1.00);
+
+ALTER TABLE predictions ADD CONSTRAINT chk_abstention_quality_range
+    CHECK (abstention_quality_score >= 0.00 AND abstention_quality_score <= 1.00);
 
 ALTER TABLE trust_scores ADD CONSTRAINT chk_trust_score_range 
     CHECK (score >= 0.0000 AND score <= 1.0000);
