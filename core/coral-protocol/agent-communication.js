@@ -71,15 +71,10 @@ class AgentCommunication {
                 nonce: crypto.randomBytes(16).toString('hex')
             };
 
-            // Encrypt message with recipient's public key
-            const encryptedPayload = crypto.publicEncrypt(
-                {
-                    key: recipient.rows[0].public_key,
-                    padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-                    oaepHash: 'sha256'
-                },
-                Buffer.from(JSON.stringify(messagePayload))
-            ).toString('base64');
+            const encryptedPayload = this.encryptPayload(
+                recipient.rows[0].public_key,
+                messagePayload
+            );
 
             // Sign message with sender's private key
             const senderPrivateKey = await this.getAgentPrivateKey(fromAgentId);
@@ -171,16 +166,7 @@ class AgentCommunication {
 
             // Decrypt with recipient's private key
             const recipientPrivateKey = await this.getAgentPrivateKey(messageData.to_agent_id);
-            const decryptedPayload = crypto.privateDecrypt(
-                {
-                    key: recipientPrivateKey,
-                    padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-                    oaepHash: 'sha256'
-                },
-                Buffer.from(messageData.encrypted_payload, 'base64')
-            );
-
-            const payload = JSON.parse(decryptedPayload.toString());
+            const payload = this.decryptPayload(recipientPrivateKey, messageData.encrypted_payload);
 
             // Update message status to received
             await db.query(
@@ -223,6 +209,73 @@ class AgentCommunication {
             console.warn('Coral Protocol message sending failed:', error.message);
             // Don't throw error - message is stored locally for retry
         }
+    }
+
+    encryptPayload(publicKey, payload) {
+        const plaintext = Buffer.from(JSON.stringify(payload));
+        const contentKey = crypto.randomBytes(32);
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', contentKey, iv);
+        const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+        const authTag = cipher.getAuthTag();
+        const encryptedKey = crypto.publicEncrypt(
+            {
+                key: publicKey,
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: 'sha256'
+            },
+            contentKey
+        );
+
+        return JSON.stringify({
+            alg: 'RSA-OAEP-SHA256+A256GCM',
+            encrypted_key: encryptedKey.toString('base64'),
+            iv: iv.toString('base64'),
+            auth_tag: authTag.toString('base64'),
+            ciphertext: ciphertext.toString('base64')
+        });
+    }
+
+    decryptPayload(privateKey, encryptedPayload) {
+        let envelope;
+        try {
+            envelope = JSON.parse(encryptedPayload);
+        } catch (error) {
+            envelope = null;
+        }
+
+        if (!envelope || envelope.alg !== 'RSA-OAEP-SHA256+A256GCM') {
+            const decryptedPayload = crypto.privateDecrypt(
+                {
+                    key: privateKey,
+                    padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                    oaepHash: 'sha256'
+                },
+                Buffer.from(encryptedPayload, 'base64')
+            );
+            return JSON.parse(decryptedPayload.toString());
+        }
+
+        const contentKey = crypto.privateDecrypt(
+            {
+                key: privateKey,
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: 'sha256'
+            },
+            Buffer.from(envelope.encrypted_key, 'base64')
+        );
+        const decipher = crypto.createDecipheriv(
+            'aes-256-gcm',
+            contentKey,
+            Buffer.from(envelope.iv, 'base64')
+        );
+        decipher.setAuthTag(Buffer.from(envelope.auth_tag, 'base64'));
+        const plaintext = Buffer.concat([
+            decipher.update(Buffer.from(envelope.ciphertext, 'base64')),
+            decipher.final()
+        ]);
+
+        return JSON.parse(plaintext.toString());
     }
 
     async getAgentPrivateKey(agentId) {

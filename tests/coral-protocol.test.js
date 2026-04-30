@@ -1,4 +1,9 @@
 // tests/coral-protocol.test.js - Tests for Coral Protocol Integration
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
+
+jest.mock('../core/database/connection', () => require('./helpers/in-memory-db'));
+
 const request = require('supertest');
 const app = require('../index');
 const coralAgentDiscovery = require('../core/coral-protocol/agent-discovery');
@@ -6,7 +11,7 @@ const agentCommunication = require('../core/coral-protocol/agent-communication')
 const db = require('../core/database/connection');
 
 describe('Coral Protocol Integration', () => {
-  let testAgent1, testAgent2;
+  let testAgent1, testAgent2, testMessageId;
 
   beforeAll(async () => {
     // Setup test database connection
@@ -33,6 +38,7 @@ describe('Coral Protocol Integration', () => {
         // Ignore cleanup errors
       }
     }
+    await db.close();
   });
 
   describe('Agent Registration', () => {
@@ -155,6 +161,8 @@ describe('Coral Protocol Integration', () => {
 
       expect(response.body.success).toBe(true);
       expect(response.body.message_id).toBeDefined();
+
+      testMessageId = response.body.message_id;
     });
 
     test('GET /api/coral-protocol/messages/agent/:agent_id - Get pending messages', async () => {
@@ -166,6 +174,19 @@ describe('Coral Protocol Integration', () => {
 
       expect(response.body.success).toBe(true);
       expect(Array.isArray(response.body.messages)).toBe(true);
+    });
+
+    test('GET /api/coral-protocol/messages/:message_id - Receive secure message', async () => {
+      if (!testMessageId) return;
+
+      const response = await request(app)
+        .get(`/api/coral-protocol/messages/${testMessageId}`)
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.message.message_id).toBe(testMessageId);
+      expect(response.body.message.payload.test_message).toBe('Hello from TestAgent1');
+      expect(response.body.message.verified).toBe(true);
     });
 
     test('POST /api/coral-protocol/predictions/share - Share prediction', async () => {
@@ -212,7 +233,7 @@ describe('Coral Protocol Integration', () => {
         from_agent_id: testAgent2.id,
         to_agent_id: testAgent1.id,
         challenge_type: 'prediction_accuracy',
-        prediction_id: 'test_prediction_id',
+        prediction_id: '00000000-0000-4000-8000-000000000001',
         challenge_rationale: 'Challenge the accuracy of this prediction'
       };
 

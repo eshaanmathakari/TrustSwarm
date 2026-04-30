@@ -95,7 +95,9 @@ const PredictionWebSocketServer = require('./api/websockets/prediction-server');
 const server = http.createServer(app);
 
 // Initialize prediction WebSocket server
-const predictionWSS = new PredictionWebSocketServer(config.WEBSOCKET_PORT);
+const predictionWSS = process.env.NODE_ENV === 'test'
+  ? null
+  : new PredictionWebSocketServer(config.WEBSOCKET_PORT);
 
 // Legacy WebSocket server for general communication
 const wss = new WebSocket.Server({ 
